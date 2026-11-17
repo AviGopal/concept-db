@@ -99,9 +99,11 @@ export class DiscoveryClient {
 
   /**
    * Register this vessel with discovery-vessel. Non-throwing: returns false
-   * on failure and records the error for diagnostics.
+   * on failure and records the error for diagnostics. `retries` bounds the
+   * backoff retries inside this call (the startup register keeps the configured
+   * count); the heartbeat loop passes 0, since its next tick is the retry.
    */
-  async register(): Promise<boolean> {
+  async register(retries: number = config.discovery.retryAttempts): Promise<boolean> {
     if (!this.isEnabled()) {
       logger.debug('[Discovery] Registration skipped (disabled)');
       return false;
@@ -179,7 +181,8 @@ export class DiscoveryClient {
       const response = await this.retryRequest<RegisterResponse>(
         'POST',
         '/register',
-        registration
+        registration,
+        retries
       );
 
       if (response.success) {
@@ -247,7 +250,8 @@ export class DiscoveryClient {
 
       if (error instanceof DiscoveryHttpError && error.status === 404) {
         logger.warn('[Discovery] Heartbeat 404: discovery has no record of this vessel; re-registering now', { error: errorMsg });
-        return await this.register();
+        // One register, not retried here: if it fails, the next tick registers.
+        return await this.register(0);
       }
 
       logger.warn('[Discovery] Heartbeat failed', { error: errorMsg });
@@ -307,13 +311,21 @@ export class DiscoveryClient {
       intervalMs: config.discovery.heartbeatIntervalMs,
     });
 
-    this.heartbeatTimer = setInterval(async () => {
-      if (!this.registered) {
-        await this.register();
-      } else {
-        await this.heartbeat();
-      }
-    }, config.discovery.heartbeatIntervalMs);
+    this.heartbeatTimer = setInterval(() => this.tick(), config.discovery.heartbeatIntervalMs);
+  }
+
+  /**
+   * One heartbeat-loop tick: register if not registered, else heartbeat. At
+   * most one /register request per tick (no retry inside the tick), so a
+   * discovery that is down or restarting is not met with a register storm
+   * from every vessel at once.
+   */
+  async tick(): Promise<void> {
+    if (!this.registered) {
+      await this.register(0);
+    } else {
+      await this.heartbeat();
+    }
   }
 
   /**
@@ -342,12 +354,13 @@ export class DiscoveryClient {
   private async retryRequest<T>(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
-    body?: unknown
+    body?: unknown,
+    retries: number = config.discovery.retryAttempts
   ): Promise<T> {
     const url = `${config.discovery.endpoint}${path}`;
     let lastError: Error | null = null;
 
-    for (let attempt = 0; attempt <= config.discovery.retryAttempts; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -379,12 +392,12 @@ export class DiscoveryClient {
         // failure: the same request will not succeed on retry.
         if (error instanceof DiscoveryHttpError && error.status === 404) break;
 
-        if (attempt < config.discovery.retryAttempts) {
+        if (attempt < retries) {
           const backoffMs =
             config.discovery.retryBackoffMs * Math.pow(2, attempt);
           logger.debug('[Discovery] Request failed, retrying', {
             attempt: attempt + 1,
-            maxAttempts: config.discovery.retryAttempts,
+            maxAttempts: retries,
             backoffMs,
             error: lastError.message,
           });

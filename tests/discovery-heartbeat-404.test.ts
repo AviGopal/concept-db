@@ -9,6 +9,12 @@
  * old behaviour: no register in this call, the next tick retries, so a discovery
  * that is down is not hit with a re-register per heartbeat.
  *
+ * No register storm: a heartbeat-loop tick sends at most ONE /register (no retry
+ * inside the tick) when discovery is down, and the register a 404 triggers is
+ * sent once; if it fails, the next tick is the retry. Every vessel re-registering
+ * with backoff retries at once after a discovery restart is what trips the
+ * identity rate limit.
+ *
  * A fake discovery stands in for `fetch`; backoff is set to 0 so no test sleeps.
  */
 
@@ -23,8 +29,8 @@ interface Call {
   method: string;
 }
 
-/** A fake discovery: /register always succeeds; /heartbeat answers from the queue (then 200). */
-function fakeDiscovery(calls: Call[], heartbeatAnswers: Answer[]) {
+/** A fake discovery: /register and /heartbeat answer from their queues, then succeed. */
+function fakeDiscovery(calls: Call[], heartbeatAnswers: Answer[], registerAnswers: Answer[] = []) {
   return spyOn(globalThis, 'fetch').mockImplementation(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
@@ -32,6 +38,9 @@ function fakeDiscovery(calls: Call[], heartbeatAnswers: Answer[]) {
       const method = (init?.method || 'GET').toUpperCase();
       calls.push({ path, method });
       if (path.endsWith('/register')) {
+        const answer = registerAnswers.shift();
+        if (answer === 'network-error') throw new TypeError('fetch failed');
+        if (answer) return Response.json(answer.body ?? { error: 'unavailable' }, { status: answer.status });
         return Response.json({ success: true, vesselId: 'concept-db-test', expiresAt: Date.now() + 300_000 }, { status: 201 });
       }
       if (path.endsWith('/heartbeat')) {
@@ -70,13 +79,18 @@ describe('DiscoveryClient.heartbeat after discovery forgets the vessel', () => {
     resetSingleton();
   });
 
-  async function registeredClient(heartbeatAnswers: Answer[]): Promise<DiscoveryClient> {
-    fetchSpy = fakeDiscovery(calls, heartbeatAnswers);
+  /** A client registered with the fake; `registerAnswers` then answer the registers that follow. */
+  async function registeredClient(heartbeatAnswers: Answer[], registerAnswers: Answer[] = []): Promise<DiscoveryClient> {
+    const later: Answer[] = [];
+    fetchSpy = fakeDiscovery(calls, heartbeatAnswers, later);
     const client = DiscoveryClient.getInstance();
     expect(await client.register()).toBe(true);
+    later.push(...registerAnswers);
     calls.length = 0;
     return client;
   }
+
+  const registers = (): number => calls.filter((c) => c.path === '/register').length;
 
   test('a heartbeat 404 sends /register within the same heartbeat call', async () => {
     const client = await registeredClient([{ status: 404 }]);
@@ -113,5 +127,49 @@ describe('DiscoveryClient.heartbeat after discovery forgets the vessel', () => {
     expect(ok).toBe(false);
     expect(calls.some((c) => c.path === '/register')).toBe(false);
     expect(client.isRegistered()).toBe(false);
+  });
+
+  test('a 404 whose register fails sends one /register in that call; the next tick sends one more', async () => {
+    const client = await registeredClient([{ status: 404 }], [{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }]);
+
+    expect(await client.heartbeat()).toBe(false);
+    expect(registers()).toBe(1);
+    expect(client.isRegistered()).toBe(false);
+
+    calls.length = 0;
+    await client.tick();
+    expect(registers()).toBe(1);
+    expect(calls.some((c) => c.path === '/heartbeat')).toBe(false);
+  });
+
+  test('while discovery refuses connections, each tick sends at most one /register', async () => {
+    const client = await registeredClient(['network-error', 'network-error', 'network-error', 'network-error'],
+      ['network-error', 'network-error', 'network-error', 'network-error', 'network-error', 'network-error', 'network-error', 'network-error']);
+    await client.heartbeat();
+    expect(client.isRegistered()).toBe(false);
+
+    for (let i = 0; i < 2; i++) {
+      calls.length = 0;
+      await client.tick();
+      expect(registers()).toBe(1);
+      expect(client.isRegistered()).toBe(false);
+    }
+  });
+
+  test('while discovery answers 5xx, a tick sends one /register, and registers once it answers', async () => {
+    const client = await registeredClient([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }],
+      [{ status: 502 }]);
+    await client.heartbeat();
+
+    calls.length = 0;
+    await client.tick();
+    expect(registers()).toBe(1);
+    expect(client.isRegistered()).toBe(false);
+
+    // Discovery is back: the next tick registers.
+    calls.length = 0;
+    await client.tick();
+    expect(registers()).toBe(1);
+    expect(client.isRegistered()).toBe(true);
   });
 });
