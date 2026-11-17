@@ -228,10 +228,14 @@ export class DiscoveryClient {
     }
 
     try {
+      // A heartbeat 404 is not retried: it is discovery saying it has no
+      // record of this vessel, answered by re-registering below.
       const response = await this.retryRequest<HeartbeatResponse>(
         'POST',
         '/heartbeat',
-        { vesselId: config.discovery.vesselId }
+        { vesselId: config.discovery.vesselId },
+        config.discovery.retryAttempts,
+        false
       );
 
       if (response.success) {
@@ -355,7 +359,8 @@ export class DiscoveryClient {
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body?: unknown,
-    retries: number = config.discovery.retryAttempts
+    retries: number = config.discovery.retryAttempts,
+    retryNotFound: boolean = true
   ): Promise<T> {
     const url = `${config.discovery.endpoint}${path}`;
     let lastError: Error | null = null;
@@ -388,9 +393,10 @@ export class DiscoveryClient {
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
 
-        // A 404 is discovery's answer (no such record), not a transient
-        // failure: the same request will not succeed on retry.
-        if (error instanceof DiscoveryHttpError && error.status === 404) break;
+        // Only the heartbeat opts out of retrying a 404 (its answer is
+        // "no such record"). Other calls keep retrying it: a register at boot
+        // may meet a front that answers 404 until discovery's route is up.
+        if (!retryNotFound && error instanceof DiscoveryHttpError && error.status === 404) break;
 
         if (attempt < retries) {
           const backoffMs =

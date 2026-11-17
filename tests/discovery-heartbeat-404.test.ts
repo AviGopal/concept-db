@@ -172,4 +172,13 @@ describe('DiscoveryClient.heartbeat after discovery forgets the vessel', () => {
     expect(registers()).toBe(1);
     expect(client.isRegistered()).toBe(true);
   });
+
+  test('a 404 is not retried on the heartbeat only: the startup register still retries it', async () => {
+    const later: Answer[] = [{ status: 404 }];
+    fetchSpy = fakeDiscovery(calls, [], later);
+    const client = DiscoveryClient.getInstance();
+
+    expect(await client.register()).toBe(true);
+    expect(registers()).toBe(2);
+  });
 });
