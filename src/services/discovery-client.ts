@@ -61,6 +61,14 @@ interface HeartbeatResponse {
   nextHeartbeatMs: number;
 }
 
+/** A non-2xx answer from discovery, with its status, so a caller can tell "discovery has no record of us" (404) from a
+ *  transient failure. */
+class DiscoveryHttpError extends Error {
+  constructor(readonly status: number, body: string) {
+    super(`HTTP ${status}: ${body}`);
+  }
+}
+
 export class DiscoveryClient {
   private static instance: DiscoveryClient | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -203,8 +211,13 @@ export class DiscoveryClient {
   }
 
   /**
-   * Send heartbeat to discovery-vessel. If heartbeat fails, mark as
-   * unregistered so the next tick attempts re-registration.
+   * Send heartbeat to discovery-vessel. A 404 means discovery has no record of
+   * this vessel (it restarted and its registry is in memory): re-register at
+   * once, in this call, so routes to concept-db come back now and not one
+   * heartbeat interval later. Any other failure marks the vessel unregistered
+   * so the next tick attempts re-registration (no re-register storm against a
+   * discovery that is down or erroring). Returns true when the vessel is
+   * registered with discovery at the end of the call.
    */
   async heartbeat(): Promise<boolean> {
     if (!this.isEnabled() || !this.registered) {
@@ -230,11 +243,16 @@ export class DiscoveryClient {
       const errorMsg = error instanceof Error ? error.message : String(error);
       this.lastError = errorMsg;
 
+      this.registered = false;
+
+      if (error instanceof DiscoveryHttpError && error.status === 404) {
+        logger.warn('[Discovery] Heartbeat 404: discovery has no record of this vessel; re-registering now', { error: errorMsg });
+        return await this.register();
+      }
+
       logger.warn('[Discovery] Heartbeat failed', { error: errorMsg });
 
-      // Heartbeat failure likely means vessel expired in registry. Trigger
-      // re-registration on the next tick.
-      this.registered = false;
+      // Discovery unreachable or erroring: re-register on the next tick.
       return false;
     }
   }
@@ -350,12 +368,16 @@ export class DiscoveryClient {
 
         if (!response.ok) {
           const errorText = await response.text();
-          throw new Error(`HTTP ${response.status}: ${errorText}`);
+          throw new DiscoveryHttpError(response.status, errorText);
         }
 
         return (await response.json()) as T;
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
+
+        // A 404 is discovery's answer (no such record), not a transient
+        // failure: the same request will not succeed on retry.
+        if (error instanceof DiscoveryHttpError && error.status === 404) break;
 
         if (attempt < config.discovery.retryAttempts) {
           const backoffMs =

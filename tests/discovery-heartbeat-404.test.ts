@@ -1,0 +1,117 @@
+/**
+ * Discovery Client: heartbeat 404 re-registers in the same call
+ *
+ * Discovery keeps its vessel registry in memory. After a discovery restart a
+ * heartbeat answers 404 ("must register first"). concept-db used to mark itself
+ * unregistered and wait for the NEXT heartbeat tick to register again, so every
+ * route to it 404'd for up to one heartbeat interval. A 404 now re-registers
+ * within the heartbeat call. Any other failure (5xx, network error) keeps the
+ * old behaviour: no register in this call, the next tick retries, so a discovery
+ * that is down is not hit with a re-register per heartbeat.
+ *
+ * A fake discovery stands in for `fetch`; backoff is set to 0 so no test sleeps.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { DiscoveryClient } from '../src/services/discovery-client';
+import { config } from '../src/config';
+
+type Answer = { status: number; body?: unknown } | 'network-error';
+
+interface Call {
+  path: string;
+  method: string;
+}
+
+/** A fake discovery: /register always succeeds; /heartbeat answers from the queue (then 200). */
+function fakeDiscovery(calls: Call[], heartbeatAnswers: Answer[]) {
+  return spyOn(globalThis, 'fetch').mockImplementation(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      const path = new URL(url).pathname;
+      const method = (init?.method || 'GET').toUpperCase();
+      calls.push({ path, method });
+      if (path.endsWith('/register')) {
+        return Response.json({ success: true, vesselId: 'concept-db-test', expiresAt: Date.now() + 300_000 }, { status: 201 });
+      }
+      if (path.endsWith('/heartbeat')) {
+        const answer = heartbeatAnswers.shift() ?? { status: 200, body: { success: true, nextHeartbeatMs: 120_000 } };
+        if (answer === 'network-error') throw new TypeError('fetch failed');
+        return Response.json(answer.body ?? { error: 'Vessel not found - must register first' }, { status: answer.status });
+      }
+      return Response.json({ error: 'not found' }, { status: 404 });
+    },
+  );
+}
+
+function resetSingleton() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (DiscoveryClient as any).instance = null;
+}
+
+describe('DiscoveryClient.heartbeat after discovery forgets the vessel', () => {
+  let calls: Call[];
+  let fetchSpy: ReturnType<typeof fakeDiscovery> | null = null;
+  const saved = { ...config.discovery };
+
+  beforeEach(() => {
+    resetSingleton();
+    calls = [];
+    config.discovery.enabled = true;
+    config.discovery.endpoint = 'http://discovery.test';
+    config.discovery.retryAttempts = 3;
+    config.discovery.retryBackoffMs = 0;
+  });
+
+  afterEach(() => {
+    fetchSpy?.mockRestore();
+    fetchSpy = null;
+    Object.assign(config.discovery, saved);
+    resetSingleton();
+  });
+
+  async function registeredClient(heartbeatAnswers: Answer[]): Promise<DiscoveryClient> {
+    fetchSpy = fakeDiscovery(calls, heartbeatAnswers);
+    const client = DiscoveryClient.getInstance();
+    expect(await client.register()).toBe(true);
+    calls.length = 0;
+    return client;
+  }
+
+  test('a heartbeat 404 sends /register within the same heartbeat call', async () => {
+    const client = await registeredClient([{ status: 404 }]);
+
+    const ok = await client.heartbeat();
+
+    // One heartbeat (a 404 is an answer, not retried), then the register, both inside this call.
+    expect(calls.map((c) => c.path)).toEqual(['/heartbeat', '/register']);
+    expect(ok).toBe(true);
+    expect(client.isRegistered()).toBe(true);
+
+    // The next heartbeat is an ordinary one: no further register.
+    calls.length = 0;
+    expect(await client.heartbeat()).toBe(true);
+    expect(calls.map((c) => c.path)).toEqual(['/heartbeat']);
+  });
+
+  test('a heartbeat 5xx does not register in that call; the next tick does', async () => {
+    const client = await registeredClient([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }]);
+
+    const ok = await client.heartbeat();
+
+    expect(ok).toBe(false);
+    expect(calls.some((c) => c.path === '/register')).toBe(false);
+    expect(calls.filter((c) => c.path === '/heartbeat').length).toBe(4); // retried as before
+    expect(client.isRegistered()).toBe(false);
+  });
+
+  test('a heartbeat network error does not register in that call', async () => {
+    const client = await registeredClient(['network-error', 'network-error', 'network-error', 'network-error']);
+
+    const ok = await client.heartbeat();
+
+    expect(ok).toBe(false);
+    expect(calls.some((c) => c.path === '/register')).toBe(false);
+    expect(client.isRegistered()).toBe(false);
+  });
+});
