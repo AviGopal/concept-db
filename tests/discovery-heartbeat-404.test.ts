@@ -22,7 +22,14 @@ import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { DiscoveryClient } from '../src/services/discovery-client';
 import { config } from '../src/config';
 
-type Answer = { status: number; body?: unknown } | 'network-error';
+type Answer = { status: number; body?: unknown } | 'network-error' | 'hang';
+
+/** A request discovery accepted and never answers: settles only when the caller aborts it. */
+function hang(init?: RequestInit): Promise<Response> {
+  return new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')));
+  });
+}
 
 interface Call {
   path: string;
@@ -40,12 +47,14 @@ function fakeDiscovery(calls: Call[], heartbeatAnswers: Answer[], registerAnswer
       if (path.endsWith('/register')) {
         const answer = registerAnswers.shift();
         if (answer === 'network-error') throw new TypeError('fetch failed');
+        if (answer === 'hang') return hang(init);
         if (answer) return Response.json(answer.body ?? { error: 'unavailable' }, { status: answer.status });
         return Response.json({ success: true, vesselId: 'concept-db-test', expiresAt: Date.now() + 300_000 }, { status: 201 });
       }
       if (path.endsWith('/heartbeat')) {
         const answer = heartbeatAnswers.shift() ?? { status: 200, body: { success: true, nextHeartbeatMs: 120_000 } };
         if (answer === 'network-error') throw new TypeError('fetch failed');
+        if (answer === 'hang') return hang(init);
         return Response.json(answer.body ?? { error: 'Vessel not found - must register first' }, { status: answer.status });
       }
       return Response.json({ error: 'not found' }, { status: 404 });
@@ -180,5 +189,34 @@ describe('DiscoveryClient.heartbeat after discovery forgets the vessel', () => {
 
     expect(await client.register()).toBe(true);
     expect(registers()).toBe(2);
+  });
+
+  test('while a tick is in flight against a discovery that never answers, the next tick sends nothing', async () => {
+    config.discovery.retryAttempts = 0;
+    config.discovery.requestTimeoutMs = 300;
+    fetchSpy = fakeDiscovery(calls, [], ['hang']);
+    const client = DiscoveryClient.getInstance();
+
+    const first = client.tick();
+    while (calls.length === 0) await Bun.sleep(1);
+    await client.tick();
+    expect(calls.length).toBe(1);
+
+    await first;
+  });
+
+  test('a hung request is aborted by the request timeout, and the next tick proceeds', async () => {
+    config.discovery.retryAttempts = 0;
+    config.discovery.requestTimeoutMs = 50;
+    fetchSpy = fakeDiscovery(calls, [], ['hang']);
+    const client = DiscoveryClient.getInstance();
+
+    await client.tick();
+    expect(client.isRegistered()).toBe(false);
+    expect(registers()).toBe(1);
+
+    await client.tick();
+    expect(registers()).toBe(2);
+    expect(client.isRegistered()).toBe(true);
   });
 });

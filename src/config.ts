@@ -54,6 +54,7 @@ export interface Config {
     heartbeatIntervalMs: number;
     retryAttempts: number;
     retryBackoffMs: number;
+    requestTimeoutMs: number;
     shapes: string[];
   };
 
@@ -180,6 +181,11 @@ export function loadConfig(): Config {
       heartbeatIntervalMs: parseEnvInt('DISCOVERY_HEARTBEAT_INTERVAL_MS', 60000),
       retryAttempts: parseEnvInt('DISCOVERY_RETRY_ATTEMPTS', 3),
       retryBackoffMs: parseEnvInt('DISCOVERY_RETRY_BACKOFF_MS', 1000),
+      // Bound on one request to discovery-vessel; well under the heartbeat
+      // interval, so a discovery that accepts and never answers cannot hold
+      // a tick past the next one. Not env-backed: a new behaviour switch is
+      // refused by the env-read ratchet (test/ratchet).
+      requestTimeoutMs: 10000,
       // Shapes advertised to discovery-vessel. Must match cases in
       // src/routes/impulses.ts. Don't advertise shapes without a dispatch case.
       shapes: [

@@ -72,6 +72,7 @@ class DiscoveryHttpError extends Error {
 export class DiscoveryClient {
   private static instance: DiscoveryClient | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private tickInFlight: boolean = false;
   private registered: boolean = false;
   private registrationAttempts: number = 0;
   private lastError: string | null = null;
@@ -322,13 +323,20 @@ export class DiscoveryClient {
    * One heartbeat-loop tick: register if not registered, else heartbeat. At
    * most one /register request per tick (no retry inside the tick), so a
    * discovery that is down or restarting is not met with a register storm
-   * from every vessel at once.
+   * from every vessel at once. A tick that starts while the previous one is
+   * still in flight returns at once: at most one request in flight per loop.
    */
   async tick(): Promise<void> {
-    if (!this.registered) {
-      await this.register(0);
-    } else {
-      await this.heartbeat();
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
+    try {
+      if (!this.registered) {
+        await this.register(0);
+      } else {
+        await this.heartbeat();
+      }
+    } finally {
+      this.tickInFlight = false;
     }
   }
 
@@ -377,7 +385,7 @@ export class DiscoveryClient {
           headers['Authorization'] = `ApiKey ${config.metabob.apiKey}`;
         }
 
-        const options: RequestInit = { method, headers };
+        const options: RequestInit = { method, headers, signal: AbortSignal.timeout(config.discovery.requestTimeoutMs) };
         if (body !== undefined) {
           options.body = JSON.stringify(body);
         }
