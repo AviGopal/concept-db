@@ -14,11 +14,14 @@
  * Route handlers still apply their own guards as defense-in-depth.
  */
 
+import { createHash } from 'node:crypto';
 import { Context, Next } from 'hono';
 import { createAuthenticatedClient } from '../db/surreal';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 import { logAuthRefused, callerHint } from '../utils/auth-refusal-log';
+import { keeper, type Verdict } from './identity-ask';
+import { needsWriteScope } from '../write-shapes';
 
 export interface JwtAuthContext {
   jwtToken: string;
@@ -87,20 +90,54 @@ export function isPublicPath(path: string, method: string = 'GET'): boolean {
   return false;
 }
 
+// Identity's answers per key (identity-ask.ts): one ask in flight per key, a yes kept 30 s, a no 5 s, nothing transient.
+// A write asks afresh (still joining an ask in flight): a key identity revokes, or whose scopes shrink, writes nothing
+// from its next write on; only a read may ride a kept yes.
+const identityAnswers = keeper<JwtAuthContext>();
+
+/**
+ * Test-only: drops every kept answer, for a test that changes what identity answers for a key it reuses (kept answers
+ * otherwise cross test files in one run). It goes when the keeper is injected per app, so a test builds its own.
+ */
+export function forgetIdentityAnswers(): void {
+  identityAnswers.forget();
+}
+
+const READ_METHODS_FOR_AUTH = new Set(['GET', 'HEAD', 'OPTIONS']);
+const IMPULSE_RESOLVE_PATH = '/v2/impulses/resolve';
+
+/**
+ * Whether a request may write: any method but GET/HEAD/OPTIONS, except an impulse resolve, which writes only for a
+ * shape that needs the write grant (write-shapes.ts, the rule impulses.ts refuses by). The body is read from a clone,
+ * so the route reads it as sent; an unreadable body is taken as a write (asked afresh, never on a kept yes).
+ */
+async function mayWrite(c: Context): Promise<boolean> {
+  if (READ_METHODS_FOR_AUTH.has(c.req.method.toUpperCase())) return false;
+  if (c.req.path !== IMPULSE_RESOLVE_PATH) return true;
+  const body = (await c.req.raw.clone().json().catch(() => undefined)) as
+    | { impulse?: { pointer?: { type?: unknown } }; pointer?: { type?: unknown } }
+    | undefined;
+  const type = (body?.impulse?.pointer ?? body?.pointer)?.type;
+  return typeof type !== 'string' || needsWriteScope(type);
+}
+
 /**
  * Validate API key via identity-vessel.
  *
  * Only the configured in-fleet identity endpoint is consulted. If it rejects
  * the key, errors, or is unreachable, the key is not accepted.
  */
-export async function validateApiKey(apiKey: string): Promise<JwtAuthContext | null> {
-  return tryIdentityValidation(apiKey, config.metabob.identityEndpoint);
+export async function validateApiKey(apiKey: string, fresh = false): Promise<JwtAuthContext | null> {
+  const key = createHash('sha256').update(apiKey).digest('hex');
+  const v = await identityAnswers(key, () => tryIdentityValidation(apiKey, config.metabob.identityEndpoint), { keepYes: true, fresh });
+  return 'yes' in v ? v.yes : null;
 }
 
+// yes; no (identity answered and did not authenticate, or said 401/403); transient (any other status, or no answer).
 async function tryIdentityValidation(
   apiKey: string,
   identityUrl: string,
-): Promise<JwtAuthContext | null> {
+): Promise<Verdict<JwtAuthContext>> {
   try {
     const response = await fetch(`${identityUrl}/v1/auth/resolve`, {
       method: 'POST',
@@ -119,7 +156,7 @@ async function tryIdentityValidation(
         url: identityUrl,
         status: response.status,
       });
-      return null;
+      return response.status === 401 || response.status === 403 ? { no: true } : { transient: true };
     }
 
     const result = (await response.json()) as {
@@ -140,7 +177,7 @@ async function tryIdentityValidation(
         url: identityUrl,
         reason: result.data?.reason,
       });
-      return null;
+      return { no: true };
     }
 
     logger.info('[ApiKey] Identity vessel validated key', {
@@ -149,7 +186,7 @@ async function tryIdentityValidation(
       keyId: result.data.keyId,
     });
 
-    return {
+    return { yes: {
       // Use empty jwtToken so downstream callers that call queryWithAuth()
       // fall through to surrealDB.query() (root-credentials path) rather
       // than attempting db.authenticate(<api-key>) which always fails.
@@ -162,13 +199,13 @@ async function tryIdentityValidation(
       ...(typeof result.data.name === 'string' ? { keyName: result.data.name } : {}),
       authType: 'apikey',
       ...(Array.isArray(result.data.scopes) ? { scopes: result.data.scopes.map(String) } : {}),
-    };
+    } };
   } catch (error) {
     logger.warn('[ApiKey] Identity vessel unreachable', {
       url: identityUrl,
       error: error instanceof Error ? error.message : String(error),
     });
-    return null;
+    return { transient: true };
   }
 }
 
@@ -197,7 +234,7 @@ export async function jwtAuthMiddleware(c: Context, next: Next) {
     return;
   }
 
-  const jwtAuth = await resolveAuthHeader(authHeader);
+  const jwtAuth = await resolveAuthHeader(authHeader, await mayWrite(c));
   c.set('jwtAuth', jwtAuth);
 
   if (!jwtAuth && enforce) {
@@ -220,12 +257,12 @@ export async function jwtAuthMiddleware(c: Context, next: Next) {
  * Resolve an Authorization header to an auth context, or null when the
  * credentials are absent, malformed or not accepted.
  */
-async function resolveAuthHeader(authHeader: string): Promise<JwtAuthContext | null> {
+async function resolveAuthHeader(authHeader: string, fresh = false): Promise<JwtAuthContext | null> {
   // ApiKey branch — validated via identity-vessel
   const apiKeyMatch = authHeader.match(/^ApiKey\s+(.+)$/i);
   if (apiKeyMatch) {
     logger.debug('Processing ApiKey auth header');
-    return validateApiKey(apiKeyMatch[1]);
+    return validateApiKey(apiKeyMatch[1], fresh);
   }
 
   // Bearer branch — JWT token validated against SurrealDB

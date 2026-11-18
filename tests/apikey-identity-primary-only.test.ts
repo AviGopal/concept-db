@@ -91,12 +91,14 @@ function recorder(url: string | URL | Request, init?: RequestInit): Promise<Resp
 }
 
 let app: Hono;
+let forget: () => void = () => {};
 let config: { auth: { requireAuth: boolean }; metabob: { identityEndpoint: string } };
 let savedIdentityEndpoint = '';
 
 beforeAll(async () => {
   globalThis.fetch = recorder as typeof fetch;
   const mw = await import('../src/middleware/jwtAuth');
+  forget = mw.forgetIdentityAnswers;
   config = (await import('../src/config')).config as unknown as typeof config;
   // The env above only reaches config when this file is the first to load it.
   savedIdentityEndpoint = config.metabob.identityEndpoint;
@@ -125,6 +127,8 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  // identity's answers are kept a while per key (identity-ask.ts); each test here sets its own answer for a reused key
+  forget();
   calls = [];
   primaryMode = 'accept';
   elsewhereAccepts = true;

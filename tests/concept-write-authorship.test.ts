@@ -97,6 +97,10 @@ afterAll(() => {
   config.auth.requireAuth = saved.requireAuth;
 });
 
+// identity's answers are kept a while per key (src/middleware/identity-ask.ts), across files in one run: each test
+// starts from what this file's identity stub answers
+beforeEach(async () => (await import('../src/middleware/jwtAuth')).forgetIdentityAnswers());
+
 beforeEach(() => {
   calls.length = 0;
   lifecycleDispatcher.clear();

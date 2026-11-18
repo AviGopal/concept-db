@@ -18,6 +18,7 @@
 
 import { Hono, type Context } from 'hono';
 import { getJwtAuthFromContext, type JwtAuthContext } from '../middleware/jwtAuth';
+import { needsWriteScope } from '../write-shapes';
 import { logger } from '../utils/logger';
 import { config } from '../config';
 import { runInRequestAuthScope, currentRequestAuthScope } from '../db/request-auth-scope';
@@ -190,25 +191,12 @@ export function conceptSearchOffsetRefusal(offset: unknown): string | null {
 export const WRITE_SCOPE = 'write';
 export const ADMIN_SCOPE = 'admin';
 
-export function isWriteShape(shape: string): boolean {
-  return shape.endsWith('_write');
-}
-
 export function mayWriteConcepts(auth: JwtAuthContext | null | undefined): boolean {
   const scopes = Array.isArray(auth?.scopes) ? auth!.scopes : [];
   return scopes.includes(WRITE_SCOPE) || scopes.includes(ADMIN_SCOPE);
 }
 
-/**
- * Shapes that write without the `_write` suffix. impulseSignatureConcept
- * upserts a concept whose text is built from the caller's pointer_type and
- * shape, so it needs the write grant like any `_write` shape.
- */
-export const UNSUFFIXED_WRITE_SHAPES: readonly string[] = ['impulseSignatureConcept'];
-
-export function needsWriteScope(shape: string): boolean {
-  return isWriteShape(shape) || UNSUFFIXED_WRITE_SHAPES.includes(shape);
-}
+export { isWriteShape, needsWriteScope, UNSUFFIXED_WRITE_SHAPES } from '../write-shapes';
 
 export interface WriteScopeRefusal {
   success: false;
