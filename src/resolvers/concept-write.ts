@@ -32,42 +32,27 @@ export async function writeConcept(input: WriteConceptInput): Promise<{ concept_
     ? { type: shape, ...input.metadata }
     : { type: shape };
 
-  await surrealDB.query(
-    `CREATE type::thing(\x27concept\x27, $id) CONTENT {
-      id: $id,
-      pointer: $pointer,
-      shape: $shape,
-      summary: $summary,
-      content: $content,
-      token_estimate: $tokens,
-      budget: 2000,
-      source_type: $source_type,
-      priority: 0.5,
-      relevance: 0.5,
-      scope: $scope,
-      public: $pub,
-      org_id: $org_id,
-      project_id: $project_id,
-      written_by: $written_by,
-      written_by_key: $written_by_key,
-      retired: false
-    };`,
-    {
-      id,
-      pointer,
-      shape,
-      summary,
-      content: input.content,
-      tokens: Math.max(1, Math.ceil(input.content.length / 4)),
-      source_type: sourceType,
-      scope,
-      pub: input.public === true,
-      org_id: orgId,
-      project_id: input.project_id ?? null,
-      written_by: input.written_by ?? null,
-      written_by_key: input.written_by_key ?? null,
-    },
-  );
+  const doc: Record<string, unknown> = {
+    id,
+    pointer,
+    shape,
+    summary,
+    content: input.content,
+    token_estimate: Math.max(1, Math.ceil(input.content.length / 4)),
+    budget: 2000,
+    source_type: sourceType,
+    priority: 0.5,
+    relevance: 0.5,
+    scope,
+    public: input.public === true,
+    org_id: orgId,
+    retired: false,
+  };
+  if (input.project_id) doc.project_id = input.project_id;
+  if (input.written_by) doc.written_by = input.written_by;
+  if (input.written_by_key) doc.written_by_key = input.written_by_key;
+
+  await surrealDB.query("CREATE type::thing(\x27concept\x27, $id) CONTENT $doc;", { id, doc });
   return { concept_id: id, shape, summary, status: "active" };
 }
 

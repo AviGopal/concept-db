@@ -31,25 +31,24 @@ export async function linkConcepts(input: LinkInput): Promise<{ edge_id: string;
   const rows = Array.isArray(existing[0]) ? existing[0] : [];
   if (rows.length > 0) {
     const eid = String(rows[0]!.id);
-    await surrealDB.query(
-      "UPDATE concept_edge SET description = $desc, weight = $w WHERE from_concept = type::thing(\x27concept\x27, $f) AND to_concept = type::thing(\x27concept\x27, $t) AND edge_type = $et;",
-      { f: fromRaw, t: toRaw, et: edgeType, desc: input.reason ?? null, w: weight },
-    );
+    if (input.reason) {
+      await surrealDB.query(
+        "UPDATE concept_edge SET description = $desc, weight = $w WHERE from_concept = type::thing(\x27concept\x27, $f) AND to_concept = type::thing(\x27concept\x27, $t) AND edge_type = $et;",
+        { f: fromRaw, t: toRaw, et: edgeType, desc: input.reason, w: weight },
+      );
+    }
     return { edge_id: eid, source_id: fromRaw, target_id: toRaw, edge_type: edgeType };
   }
 
   const edgeId = `edge_${nanoid(12)}`;
+  const doc: Record<string, unknown> = { id: edgeId, edge_type: edgeType, weight, org_id: orgId };
+  if (input.reason) doc.description = input.reason;
   await surrealDB.query(
-    `CREATE type::thing(\x27concept_edge\x27, $id) CONTENT {
-      id: $id,
-      from_concept: type::thing(\x27concept\x27, $f),
-      to_concept: type::thing(\x27concept\x27, $t),
-      edge_type: $et,
-      description: $desc,
-      weight: $w,
-      org_id: $org_id
-    };`,
-    { id: edgeId, f: fromRaw, t: toRaw, et: edgeType, desc: input.reason ?? null, w: weight, org_id: orgId },
+    "CREATE type::thing(\x27concept_edge\x27, $id) CONTENT { id: $id, from_concept: type::thing(\x27concept\x27, $f), to_concept: type::thing(\x27concept\x27, $t), edge_type: $et, weight: $w, org_id: $org_id };",
+    { id: edgeId, f: fromRaw, t: toRaw, et: edgeType, w: weight, org_id: orgId },
   );
+  if (input.reason) {
+    await surrealDB.query("UPDATE type::thing(\x27concept_edge\x27, $id) SET description = $desc;", { id: edgeId, desc: input.reason });
+  }
   return { edge_id: edgeId, source_id: fromRaw, target_id: toRaw, edge_type: edgeType };
 }
