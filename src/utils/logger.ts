@@ -1,77 +1,24 @@
-/**
- * Structured logging utility
- * Supports both JSON and text formats based on configuration
- *
- * NOTE: Logger is designed to be independent of config to avoid circular dependencies.
- * It reads LOG_LEVEL and LOG_FORMAT directly from environment.
- */
+type Level = "debug" | "info" | "warn" | "error";
+const ORDER: Record<Level, number> = { debug: 0, info: 1, warn: 2, error: 3 };
 
-type LogLevel = 'debug' | 'info' | 'warn' | 'error';
-
-interface LogContext {
-  [key: string]: unknown;
+function currentLevel(): Level {
+  const v = (process.env.LOG_LEVEL || "info") as Level;
+  return v in ORDER ? v : "info";
 }
 
-// Read directly from env to avoid circular dependency with config
-const LOG_LEVEL = (process.env.LOG_LEVEL || 'info') as LogLevel;
-const LOG_FORMAT = (process.env.LOG_FORMAT || 'text') as 'json' | 'text';
-
-class Logger {
-  private formatJson(level: LogLevel, message: string, context?: LogContext): string {
-    const log = {
-      timestamp: new Date().toISOString(),
-      level: level.toUpperCase(),
-      service: 'concept-db',
-      message,
-      ...context,
-    };
-    return JSON.stringify(log);
-  }
-
-  private formatText(level: LogLevel, message: string, context?: LogContext): string {
-    const timestamp = new Date().toISOString();
-    const levelStr = level.toUpperCase().padEnd(5);
-    const contextStr = context ? ` ${JSON.stringify(context)}` : '';
-    return `${timestamp} ${levelStr} [concept-db] ${message}${contextStr}`;
-  }
-
-  private log(level: LogLevel, message: string, context?: LogContext): void {
-    const levels: LogLevel[] = ['debug', 'info', 'warn', 'error'];
-    const currentLevel = levels.indexOf(LOG_LEVEL);
-    const messageLevel = levels.indexOf(level);
-
-    if (messageLevel < currentLevel) {
-      return;
-    }
-
-    const formatted = LOG_FORMAT === 'json'
-      ? this.formatJson(level, message, context)
-      : this.formatText(level, message, context);
-
-    if (level === 'error') {
-      console.error(formatted);
-    } else if (level === 'warn') {
-      console.warn(formatted);
-    } else {
-      console.log(formatted);
-    }
-  }
-
-  debug(message: string, context?: LogContext): void {
-    this.log('debug', message, context);
-  }
-
-  info(message: string, context?: LogContext): void {
-    this.log('info', message, context);
-  }
-
-  warn(message: string, context?: LogContext): void {
-    this.log('warn', message, context);
-  }
-
-  error(message: string, context?: LogContext): void {
-    this.log('error', message, context);
-  }
+function emit(level: Level, msg: string, meta?: Record<string, unknown>): void {
+  if (ORDER[level] < ORDER[currentLevel()]) return;
+  const line = process.env.LOG_FORMAT === "json"
+    ? JSON.stringify({ level, msg, ...(meta ?? {}), t: new Date().toISOString() })
+    : `[concept-db:${level}] ${msg}${meta ? " " + JSON.stringify(meta) : ""}`;
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
 }
 
-export const logger = new Logger();
+export const logger = {
+  debug: (m: string, meta?: Record<string, unknown>) => emit("debug", m, meta),
+  info: (m: string, meta?: Record<string, unknown>) => emit("info", m, meta),
+  warn: (m: string, meta?: Record<string, unknown>) => emit("warn", m, meta),
+  error: (m: string, meta?: Record<string, unknown>) => emit("error", m, meta),
+};
