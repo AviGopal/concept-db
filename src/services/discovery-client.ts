@@ -6,7 +6,9 @@ export const SHAPE_ANSWERS: Record<string, string> = {
   conceptSearch: "conceptMatches",
   conceptNeighbors: "conceptSubgraph",
   concept_write: "conceptStored",
+  concept_create_write: "conceptStored",
   conceptLink_write: "conceptEdgeStored",
+  concept_link_write: "conceptEdgeStored",
   concept_retire_write: "conceptRetired",
 };
 
@@ -150,3 +152,6 @@ export class DiscoveryClient {
 }
 
 export const discoveryClient = new DiscoveryClient();
+
+SHAPE_INPUTS.concept_create_write = SHAPE_INPUTS.concept_write;
+SHAPE_INPUTS.concept_link_write = { type: "object", properties: { source_id: { type: "string" }, target_id: { type: "string" }, from_concept_id: { type: "string" }, to_concept_id: { type: "string" }, edge_type: { type: "string" }, reason: { type: "string" }, description: { type: "string" } } };

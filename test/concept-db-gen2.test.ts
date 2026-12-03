@@ -6,7 +6,7 @@ import { stripConceptPrefix } from "../src/resolvers/concept-read";
 
 describe("concept-db Gen-2 contract", () => {
   test("every advertised core shape declares shape_inputs (<= 8KB) and shape_answers", () => {
-    expect(CORE_SHAPES.length).toBe(5);
+    expect(CORE_SHAPES.length).toBe(7);
     for (const s of CORE_SHAPES) {
       expect(typeof SHAPE_ANSWERS[s]).toBe("string");
       expect(SHAPE_INPUTS[s]).toBeDefined();
