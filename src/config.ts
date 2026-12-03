@@ -54,7 +54,9 @@ export const CORE_SHAPES: readonly string[] = [
   "conceptSearch",
   "conceptNeighbors",
   "concept_write",
+  "concept_create_write",
   "conceptLink_write",
+  "concept_link_write",
   "concept_retire_write",
 ];
 

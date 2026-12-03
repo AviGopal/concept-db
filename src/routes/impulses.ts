@@ -61,34 +61,33 @@ impulses.post("/resolve", async (c) => {
         const out = await getNeighbors(cid, depth, et);
         return c.json({ shape: "conceptSubgraph", ...out });
       }
+      case "concept_create_write":
       case "concept_write": {
         const content = typeof pointer.content === "string" ? pointer.content.trim() : "";
         if (!content) return c.json({ error: "content is required" }, 400);
+        const baseMeta = typeof pointer.metadata === "object" && pointer.metadata !== null && !Array.isArray(pointer.metadata)
+          ? { ...(pointer.metadata as Record<string, unknown>) } : {};
+        for (const k of ["subject", "files", "priority", "pointer"] as const) if (pointer[k] !== undefined) baseMeta[k] = pointer[k];
         const out = await writeConcept({
           content,
           summary: typeof pointer.summary === "string" ? pointer.summary : undefined,
           shape: typeof pointer.shape === "string" ? pointer.shape : undefined,
           source_type: typeof pointer.source_type === "string" ? pointer.source_type : undefined,
-          metadata: typeof pointer.metadata === "object" && pointer.metadata !== null && !Array.isArray(pointer.metadata)
-            ? (pointer.metadata as Record<string, unknown>) : undefined,
+          metadata: Object.keys(baseMeta).length > 0 ? baseMeta : undefined,
           org_id: orgId,
           written_by: auth?.keyName,
           written_by_key: auth?.keyId,
         });
-        return c.json({ ...out, concept_shape: out.shape, shape: "conceptStored" });
+        return c.json({ ...out, id: out.concept_id, concept_shape: out.shape, shape: "conceptStored" });
       }
+      case "concept_link_write":
       case "conceptLink_write": {
-        const src = typeof pointer.source_id === "string" ? pointer.source_id.trim() : "";
-        const dst = typeof pointer.target_id === "string" ? pointer.target_id.trim() : "";
-        const et = typeof pointer.edge_type === "string" ? pointer.edge_type.trim() : "related_to";
+        const src = String(pointer.source_id ?? pointer.from_concept_id ?? "").trim();
+        const dst = String(pointer.target_id ?? pointer.to_concept_id ?? "").trim();
+        const et = typeof pointer.edge_type === "string" && pointer.edge_type.trim() ? pointer.edge_type.trim() : "related_to";
         if (!src || !dst) return c.json({ error: "source_id and target_id are required" }, 400);
-        const out = await linkConcepts({
-          source_id: src,
-          target_id: dst,
-          edge_type: et,
-          reason: typeof pointer.reason === "string" ? pointer.reason : undefined,
-          org_id: orgId,
-        });
+        const reason = typeof pointer.reason === "string" ? pointer.reason : typeof pointer.description === "string" ? pointer.description : undefined;
+        const out = await linkConcepts({ source_id: src, target_id: dst, edge_type: et, reason, org_id: orgId });
         return c.json({ shape: "conceptEdgeStored", ...out });
       }
       case "concept_retire_write": {
