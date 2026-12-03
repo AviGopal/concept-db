@@ -63,32 +63,37 @@ impulses.post("/resolve", async (c) => {
       }
       case "concept_create_write":
       case "concept_write": {
-        const content = typeof pointer.content === "string" ? pointer.content.trim() : "";
+        const cp = pointer.conceptData && typeof pointer.conceptData === "object" && !Array.isArray(pointer.conceptData)
+          ? { ...pointer, ...(pointer.conceptData as Record<string, unknown>) } : pointer;
+        const content = typeof cp.content === "string" ? cp.content.trim() : "";
         if (!content) return c.json({ error: "content is required" }, 400);
-        const baseMeta = typeof pointer.metadata === "object" && pointer.metadata !== null && !Array.isArray(pointer.metadata)
-          ? { ...(pointer.metadata as Record<string, unknown>) } : {};
-        for (const k of ["subject", "files", "priority", "pointer"] as const) if (pointer[k] !== undefined) baseMeta[k] = pointer[k];
+        const baseMeta = typeof cp.metadata === "object" && cp.metadata !== null && !Array.isArray(cp.metadata)
+          ? { ...(cp.metadata as Record<string, unknown>) } : {};
+        for (const k of ["subject", "files", "priority", "pointer"] as const) if (cp[k] !== undefined) baseMeta[k] = cp[k];
         const out = await writeConcept({
           content,
-          summary: typeof pointer.summary === "string" ? pointer.summary : undefined,
-          shape: typeof pointer.shape === "string" ? pointer.shape : undefined,
-          source_type: typeof pointer.source_type === "string" ? pointer.source_type : undefined,
+          summary: typeof cp.summary === "string" ? cp.summary : undefined,
+          shape: typeof cp.shape === "string" ? cp.shape : undefined,
+          source_type: typeof cp.source_type === "string" ? cp.source_type : undefined,
           metadata: Object.keys(baseMeta).length > 0 ? baseMeta : undefined,
           org_id: orgId,
           written_by: auth?.keyName,
           written_by_key: auth?.keyId,
         });
-        return c.json({ ...out, id: out.concept_id, concept_shape: out.shape, shape: "conceptStored" });
+        const base = { ...out, id: out.concept_id, concept_shape: out.shape, shape: "conceptStored" };
+        return c.json(shape === "concept_create_write" ? { success: true, content: JSON.stringify(base), ...base } : base);
       }
       case "concept_link_write":
       case "conceptLink_write": {
-        const src = String(pointer.source_id ?? pointer.from_concept_id ?? "").trim();
-        const dst = String(pointer.target_id ?? pointer.to_concept_id ?? "").trim();
-        const et = typeof pointer.edge_type === "string" && pointer.edge_type.trim() ? pointer.edge_type.trim() : "related_to";
+        const lp = pointer.linkData && typeof pointer.linkData === "object" && !Array.isArray(pointer.linkData)
+          ? { ...pointer, ...(pointer.linkData as Record<string, unknown>) } : pointer;
+        const src = String(lp.source_id ?? lp.from_concept_id ?? "").trim();
+        const dst = String(lp.target_id ?? lp.to_concept_id ?? "").trim();
+        const et = typeof lp.edge_type === "string" && lp.edge_type.trim() ? lp.edge_type.trim() : "related_to";
         if (!src || !dst) return c.json({ error: "source_id and target_id are required" }, 400);
-        const reason = typeof pointer.reason === "string" ? pointer.reason : typeof pointer.description === "string" ? pointer.description : undefined;
+        const reason = typeof lp.reason === "string" ? lp.reason : typeof lp.description === "string" ? lp.description : undefined;
         const out = await linkConcepts({ source_id: src, target_id: dst, edge_type: et, reason, org_id: orgId });
-        return c.json({ shape: "conceptEdgeStored", ...out });
+        return c.json({ success: true, shape: "conceptEdgeStored", ...out });
       }
       case "concept_retire_write": {
         const cid = typeof pointer.concept_id === "string" ? pointer.concept_id.trim() : "";

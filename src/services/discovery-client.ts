@@ -48,13 +48,17 @@ export const SHAPE_INPUTS: Record<string, Record<string, unknown>> = {
   },
   conceptLink_write: {
     type: "object",
-    required: ["source_id", "target_id", "edge_type"],
     description: "Create a typed edge between two concepts.",
     properties: {
       source_id: { type: "string", minLength: 1 },
       target_id: { type: "string", minLength: 1 },
+      from_concept_id: { type: "string", minLength: 1 },
+      to_concept_id: { type: "string", minLength: 1 },
       edge_type: { type: "string", minLength: 1 },
       reason: { type: "string" },
+      description: { type: "string" },
+      weight: { type: "number" },
+      linkData: { type: "object" },
     },
   },
   concept_retire_write: {
@@ -153,5 +157,5 @@ export class DiscoveryClient {
 
 export const discoveryClient = new DiscoveryClient();
 
-SHAPE_INPUTS.concept_create_write = SHAPE_INPUTS.concept_write;
-SHAPE_INPUTS.concept_link_write = { type: "object", properties: { source_id: { type: "string" }, target_id: { type: "string" }, from_concept_id: { type: "string" }, to_concept_id: { type: "string" }, edge_type: { type: "string" }, reason: { type: "string" }, description: { type: "string" } } };
+SHAPE_INPUTS.concept_create_write = { type: "object", properties: { content: { type: "string" }, summary: { type: "string" }, shape: { type: "string" }, source_type: { type: "string" }, metadata: { type: "object" }, conceptData: { type: "object" } } };
+SHAPE_INPUTS.concept_link_write = SHAPE_INPUTS.conceptLink_write;
