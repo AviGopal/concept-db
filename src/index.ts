@@ -4,7 +4,7 @@ import { config } from "./config";
 import { surrealDB } from "./db/surreal";
 import { jwtAuthMiddleware } from "./middleware/jwtAuth";
 import { discoveryClient } from "./services/discovery-client";
-import { denseLegStats, eventLoopLag, lexicalLegStats } from "./services/search-telemetry";
+import { lexicalLegStats } from "./services/search-telemetry";
 import { impulses } from "./routes/impulses";
 import { concepts } from "./routes/concepts";
 import { mcp } from "./routes/mcp";
@@ -24,9 +24,7 @@ app.get("/health", async (c) => {
       service: "concept-db",
       version: packageJson.version,
       database: "connected",
-      search: denseLegStats.snapshot(),
       lexical: lexicalLegStats.snapshot(),
-      event_loop_lag: eventLoopLag.snapshot(),
       timestamp: new Date().toISOString(),
     });
   } catch (err) {

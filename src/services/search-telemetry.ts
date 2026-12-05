@@ -20,9 +20,3 @@ class LexicalStats {
 }
 
 export const lexicalLegStats = new LexicalStats();
-export const denseLegStats = {
-  snapshot: () => ({ searches: 0, dense_hits: 0, dense_budget_misses: 0, dense_budget_miss_rate: 0 }),
-};
-export const eventLoopLag = {
-  snapshot: () => ({ max_ms: 0 }),
-};
