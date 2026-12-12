@@ -84,6 +84,7 @@ export async function searchConcepts(opts: SearchOptions): Promise<{ matches: Co
   const params: Record<string, unknown> = Object.create(null);
   if (!opts.include_retired) where.push("(retired IS NONE OR retired = false)");
   if (opts.shape) { where.push("shape = $shape"); params.shape = opts.shape; }
+  if (opts.org_id && opts.org_id !== "default") { where.push("(org_id = $org_id OR org_id IS NONE)"); params.org_id = opts.org_id; }
   const tokens = (opts.query ?? "").toLowerCase().split(/[^a-z0-9_:-]+/).filter((t) => t.length >= 2).slice(0, 8);
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   try {

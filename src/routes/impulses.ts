@@ -43,8 +43,13 @@ impulses.post("/resolve", async (c) => {
         const refusal = conceptSearchLimitRefusal(pointer.limit);
         if (refusal) return c.json({ error: refusal }, 400);
         const offset = typeof pointer.offset === "number" && Number.isInteger(pointer.offset) && pointer.offset >= 0 ? pointer.offset : 0;
+        const rawQuery = typeof pointer.query === "string"
+          ? pointer.query
+          : Array.isArray(pointer.query)
+            ? pointer.query.filter((q): q is string => typeof q === "string" && q.trim().length > 0).join(" ")
+            : undefined;
         const out = await searchConcepts({
-          query: typeof pointer.query === "string" ? pointer.query : undefined,
+          query: rawQuery && rawQuery.trim().length > 0 ? rawQuery : undefined,
           shape: typeof pointer.shape === "string" ? pointer.shape : undefined,
           concept_id: typeof pointer.concept_id === "string" ? pointer.concept_id : undefined,
           limit: typeof pointer.limit === "number" ? pointer.limit : 10,
