@@ -64,7 +64,7 @@ export function loadConfig(): Config {
   const vesselId = process.env.VESSEL_ID || `concept-db-${process.env.HOSTNAME || "local"}`;
   return {
     port: parseEnvInt("PORT", 8260),
-    host: process.env.HOST || "127.0.0.1",
+    host: process.env.HOST || "0.0.0.0",
     surrealdb: {
       url: process.env.SURREALDB_URL || "http://127.0.0.1:8000",
       namespace: resolveNamespace(process.env.SURREALDB_NAMESPACE),
