@@ -64,7 +64,7 @@ export function loadConfig(): Config {
   const vesselId = process.env.VESSEL_ID || `concept-db-${process.env.HOSTNAME || "local"}`;
   return {
     port: parseEnvInt("PORT", 8260),
-    host: process.env.HOST || "0.0.0.0",
+    host: process.env.HOST || "127.0.0.1",
     surrealdb: {
       url: process.env.SURREALDB_URL || "http://127.0.0.1:8000",
       namespace: resolveNamespace(process.env.SURREALDB_NAMESPACE),
@@ -86,7 +86,7 @@ export function loadConfig(): Config {
       retryBackoffMs: parseEnvInt("DISCOVERY_RETRY_BACKOFF_MS", 1000),
       shapes: [...CORE_SHAPES],
     },
-    auth: { requireAuth: parseEnvBool("REQUIRE_AUTH", false) },
+    auth: { requireAuth: parseEnvBool("REQUIRE_AUTH", true) },
     logLevel: (process.env.LOG_LEVEL as Config["logLevel"]) || "info",
     logFormat: (process.env.LOG_FORMAT as Config["logFormat"]) || "text",
     cors: { origins: process.env.CORS_ORIGINS?.split(",") || ["*"] },
